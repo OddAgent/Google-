@@ -407,7 +407,10 @@ public class GraphSearcher implements Closeable {
                 float topCandidateScore = candidates.topScore();
                 int topCandidateNode = candidates.pop();
                 if (acceptOrdsThisLayer.get(topCandidateNode) && topCandidateScore >= threshold) {
-                    addTopCandidate(topCandidateNode, topCandidateScore, rerankK);
+                    float exactScore = scoreProvider.reranker() != null
+                            ? scoreProvider.reranker().similarityTo(topCandidateNode)
+                            : topCandidateScore;
+                    addTopCandidate(topCandidateNode, exactScore, rerankK);
                 }
 
                 // skip edge loading if we've found a local maximum and we have enough results
@@ -422,9 +425,16 @@ public class GraphSearcher implements Closeable {
 
                 // score the neighbors of the top candidate and add them to the queue
                 var scoreFunction = scoreProvider.scoreFunction();
+                var exactScoreFunction = scoreProvider.reranker();
                 ImmutableGraphIndex.NeighborProcessor neighborProcessor = (node2, score) -> {
-                    scoreTracker.track(score);
-                    candidates.push(node2, score);
+                    // Use exact scores for neighbor evaluation when using approximate scoring (e.g., Fused PQ)
+                    // This ensures accurate path selection during graph traversal
+                    float finalScore = score;
+                    if (exactScoreFunction != null && !scoreFunction.isExact()) {
+                        finalScore = exactScoreFunction.similarityTo(node2);
+                    }
+                    scoreTracker.track(finalScore);
+                    candidates.push(node2, finalScore);
                     visitedCount++;
                 };
                 view.processNeighbors(level, topCandidateNode, scoreFunction, visited::add, neighborProcessor);
